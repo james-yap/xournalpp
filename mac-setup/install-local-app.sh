@@ -45,18 +45,60 @@ cp "${REPO_ROOT}/mac-setup/Info.plist" "${TMP_APP}/Contents/Info.plist"
 /usr/libexec/PlistBuddy -c "Set :CFBundleExecutable xournalpp-launcher" "${TMP_APP}/Contents/Info.plist"
 /usr/libexec/PlistBuddy -c "Set :LSArchitecturePriority:0 ${ARCH}" "${TMP_APP}/Contents/Info.plist"
 
-# Create launcher wrapper so GTK finds Homebrew's Adwaita icons and shared libs
-cat > "${TMP_APP}/Contents/MacOS/xournalpp-launcher" <<EOF
-#!/bin/sh
-MACOS_DIR="\$(cd "\$(dirname "\$0")" && pwd)"
-RESOURCES_DIR="\$(cd "\${MACOS_DIR}/../Resources" && pwd)"
-export XDG_DATA_DIRS="${BREW_PREFIX}/share:\${RESOURCES_DIR}/share:\${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
-export DYLD_FALLBACK_LIBRARY_PATH="${BREW_PREFIX}/lib\${DYLD_FALLBACK_LIBRARY_PATH:+:\$DYLD_FALLBACK_LIBRARY_PATH}"
-exec "\${MACOS_DIR}/xournalpp" "\$@"
-EOF
-chmod +x "${TMP_APP}/Contents/MacOS/xournalpp-launcher"
+# Compile a native Mach-O launcher (macOS Finder refuses to launch shell-script CFBundleExecutables)
+LAUNCHER_SRC="$(mktemp /tmp/xournalpp-launcher.XXXXXX.c)"
+cat > "${LAUNCHER_SRC}" <<EOF
+#include <libgen.h>
+#include <limits.h>
+#include <mach-o/dyld.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
 
-# Ad-hoc sign the bundle for macOS LaunchServices
+int main(int argc, char** argv) {
+    char exe_buf[PATH_MAX];
+    uint32_t size = sizeof(exe_buf);
+    if (_NSGetExecutablePath(exe_buf, &size) != 0) {
+        fprintf(stderr, "Failed to locate launcher executable\\n");
+        return 1;
+    }
+
+    char resolved[PATH_MAX];
+    const char* exe_path = realpath(exe_buf, resolved) ? resolved : exe_buf;
+    char dir_buf[PATH_MAX];
+    strncpy(dir_buf, exe_path, sizeof(dir_buf) - 1);
+    dir_buf[sizeof(dir_buf) - 1] = '\\0';
+    char* macos_dir = dirname(dir_buf);
+
+    const char* old_xdg = getenv("XDG_DATA_DIRS");
+    char xdg[PATH_MAX * 3];
+    snprintf(xdg, sizeof(xdg), "${BREW_PREFIX}/share:%s/../Resources/share:%s",
+             macos_dir, (old_xdg && *old_xdg) ? old_xdg : "/usr/local/share:/usr/share");
+    setenv("XDG_DATA_DIRS", xdg, 1);
+
+    const char* old_dyld = getenv("DYLD_FALLBACK_LIBRARY_PATH");
+    char dyld[PATH_MAX * 2];
+    if (old_dyld && *old_dyld) {
+        snprintf(dyld, sizeof(dyld), "${BREW_PREFIX}/lib:%s", old_dyld);
+    } else {
+        snprintf(dyld, sizeof(dyld), "${BREW_PREFIX}/lib");
+    }
+    setenv("DYLD_FALLBACK_LIBRARY_PATH", dyld, 1);
+
+    char target[PATH_MAX];
+    snprintf(target, sizeof(target), "%s/xournalpp", macos_dir);
+    argv[0] = target;
+    execv(target, argv);
+    perror("execv xournalpp failed");
+    return 1;
+}
+EOF
+clang -O2 -arch "${ARCH}" -o "${TMP_APP}/Contents/MacOS/xournalpp-launcher" "${LAUNCHER_SRC}"
+rm -f "${LAUNCHER_SRC}"
+
+# Strip any extended attributes and ad-hoc sign the bundle for macOS LaunchServices
+xattr -cr "${TMP_APP}"
 codesign --force --deep --sign - "${TMP_APP}"
 
 # Replace destination app bundle cleanly

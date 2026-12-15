@@ -86,6 +86,7 @@
 #include "model/TexImage.h"                                      // for TexI...
 #include "model/Text.h"                                          // for Text
 #include "model/XojPage.h"                                       // for XojPage
+#include "pdf/base/HybridPdfHandler.h"                           // for HybridPdfHandler
 #include "pdf/base/XojPdfPage.h"                                 // for XojP...
 #include "plugin/PluginController.h"                             // for Plug...
 #include "settings/RecolorParameters.h"                          // for RecolorParameters
@@ -1698,6 +1699,62 @@ void Control::openXoppFile(fs::path filepath, int scrollToPage, std::function<vo
 
 bool Control::openPdfFile(fs::path filepath, bool attachToDocument, int scrollToPage) {
     this->getCursor()->setCursorBusy(true);
+
+    if (xoj::pdf::HybridPdfHandler::isSupported()) {
+        auto extracted = xoj::pdf::HybridPdfHandler::inspectAndExtract(filepath);
+        if (!extracted.success) {
+            std::string msg =
+                    FS(_F("Error reading PDF file \"{1}\"\n{2}") % filepath.u8string() % extracted.errorMessage);
+            XojMsgBox::showErrorToUser(this->getGtkWindow(), msg);
+            this->getCursor()->setCursorBusy(false);
+            return false;
+        }
+
+        if (extracted.isHybrid && !attachToDocument) {
+            std::vector<std::string> errorMessages;
+            LoadHandler loader(&errorMessages);
+            try {
+                auto loadedDoc =
+                        loader.loadDocumentFromHybridPdf(extracted.xoppXml, filepath, extracted.cleanPdfBytes);
+                if (!errorMessages.empty()) {
+                    std::string errMsg = _("Errors occurred while loading embedded annotations:\n");
+                    for (const auto& e: errorMessages) {
+                        errMsg += "\n" + e;
+                    }
+                    XojMsgBox::showErrorToUser(this->getGtkWindow(), errMsg);
+                }
+                this->replaceDocument(std::move(loadedDoc), scrollToPage);
+                this->getCursor()->setCursorBusy(false);
+                return true;
+            } catch (const std::exception& e) {
+                g_warning("Failed to load embedded Xournal++ data from Hybrid PDF \"%s\": %s. Falling back to plain "
+                          "PDF.",
+                          char_cast(filepath.u8string().c_str()), e.what());
+            }
+        }
+
+        auto doc = std::make_unique<Document>(this);
+        std::unique_ptr<std::string> popplerBytes;
+        if (extracted.cleanPdfBytes && !extracted.cleanPdfBytes->empty()) {
+            popplerBytes = std::make_unique<std::string>(*extracted.cleanPdfBytes);
+        }
+        bool success = doc->readPdf(filepath, /*initPages=*/true, attachToDocument, std::move(popplerBytes));
+        if (success) {
+            doc->setCleanPdfBytes(extracted.cleanPdfBytes);
+            if (!attachToDocument) {
+                doc->setFilepath(filepath);
+                doc->setCreateBackupOnSave(false);
+            }
+            this->replaceDocument(std::move(doc), scrollToPage);
+        } else {
+            std::string msg =
+                    FS(_F("Error reading PDF file \"{1}\"\n{2}") % filepath.u8string() % doc->getLastErrorMsg());
+            XojMsgBox::showErrorToUser(this->getGtkWindow(), msg);
+        }
+        this->getCursor()->setCursorBusy(false);
+        return success;
+    }
+
     auto doc = std::make_unique<Document>(this);
     bool success = doc->readPdf(filepath, /*initPages=*/true, attachToDocument);
     if (success) {
@@ -2198,21 +2255,30 @@ void Control::saveImpl(bool saveAs, std::function<void(bool)> callback) {
 
     if (saveAs || filepath.empty()) {
         // No need to backup the old saved file, as there is none
+        const bool preferPdf = !filepath.empty() && Util::hasPdfFileExt(filepath) &&
+                               xoj::pdf::HybridPdfHandler::isSupported();
         this->doc->lock_shared();
         this->doc->setCreateBackupOnSave(false);
         auto suggestedPath = this->doc->createSaveFoldername(this->settings->getLastSavePath());
-        suggestedPath /= this->doc->createSaveFilename(Document::XOPP, this->settings->getDefaultSaveName());
+        if (preferPdf) {
+            suggestedPath /= this->doc->createSaveFilename(Document::PDF, this->settings->getDefaultSaveName(),
+                                                           this->settings->getDefaultPdfExportName());
+        } else {
+            suggestedPath /= this->doc->createSaveFilename(Document::XOPP, this->settings->getDefaultSaveName());
+        }
         this->doc->unlock_shared();
-        xoj::SaveExportDialog::showSaveFileDialog(getGtkWindow(), settings, std::move(suggestedPath),
-                                                  [doSave = std::move(doSave), ctrl = this](std::optional<fs::path> p) {
-                                                      if (p && !p->empty()) {
-                                                          ctrl->settings->setLastSavePath(p->parent_path());
-                                                          ctrl->doc->lock();
-                                                          ctrl->doc->setFilepath(std::move(p.value()));
-                                                          ctrl->doc->unlock();
-                                                          doSave();
-                                                      }
-                                                  });
+        xoj::SaveExportDialog::showSaveFileDialog(
+                getGtkWindow(), settings, std::move(suggestedPath),
+                [doSave = std::move(doSave), ctrl = this](std::optional<fs::path> p) {
+                    if (p && !p->empty()) {
+                        ctrl->settings->setLastSavePath(p->parent_path());
+                        ctrl->doc->lock();
+                        ctrl->doc->setFilepath(std::move(p.value()));
+                        ctrl->doc->unlock();
+                        doSave();
+                    }
+                },
+                preferPdf ? xoj::FileTypes::PDF : xoj::FileTypes::XOPP);
     } else {
         doSave();
     }

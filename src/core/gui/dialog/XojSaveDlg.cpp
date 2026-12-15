@@ -3,6 +3,7 @@
 #include <optional>
 
 #include "control/settings/Settings.h"
+#include "pdf/base/HybridPdfHandler.h"
 #include "util/PathUtil.h"            // for fromGFile, toGFile
 #include "util/PopupWindowWrapper.h"  // for PopupWindowWrapper
 #include "util/Util.h"
@@ -68,9 +69,17 @@ xoj::SaveExportDialog::SaveExportDialog(Settings* settings, fs::path suggestedPa
 }
 
 void xoj::SaveExportDialog::showSaveFileDialog(GtkWindow* parent, Settings* settings, fs::path suggestedPath,
-                                               xoj::util::move_only_function<void(std::optional<fs::path>)> callback) {
+                                               xoj::util::move_only_function<void(std::optional<fs::path>)> callback,
+                                               const FileType& primaryType) {
     auto popup = xoj::popup::PopupWindowWrapper<SaveExportDialog>(settings, std::move(suggestedPath), _("Save File"),
-                                                                  _("Save"), xoj::FileTypes::XOPP, std::move(callback));
+                                                                  _("Save"), primaryType, std::move(callback));
+    if (xoj::pdf::HybridPdfHandler::isSupported()) {
+        if (&primaryType == &xoj::FileTypes::PDF) {
+            xoj::addFilterForFile(popup.getPopup()->getFileChooser(), xoj::FileTypes::XOPP);
+        } else {
+            xoj::addFilterForFile(popup.getPopup()->getFileChooser(), xoj::FileTypes::PDF);
+        }
+    }
     popup.showNative(parent);
 }
 

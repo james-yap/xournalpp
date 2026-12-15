@@ -52,6 +52,12 @@ public:
     /// Update document information. Requires write access to the Document.
     void updateDocumentInfo(Document* doc);
 
+    /**
+     * When saving embedded XML inside a Hybrid PDF, remap PDF background page numbers
+     * sequentially (1, 2, ...) to match the non-added pages in the output PDF.
+     */
+    void setRemapPdfPageNumbers(bool remap);
+
     const std::string& getErrorMessage();
 
 protected:
@@ -76,6 +82,8 @@ protected:
     std::unique_ptr<XmlNode> root{};
     bool firstPdfPageVisited;
     int attachBgId;
+    bool remapPdfPageNumbers = false;
+    size_t nextCleanPdfPageNo = 0;
 
     std::string errorMessage;
 

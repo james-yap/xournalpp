@@ -12,8 +12,10 @@
 #include "model/PageRef.h"                // for PageRef
 #include "model/PageType.h"               // for PageType
 #include "model/XojPage.h"                // for XojPage
+#include "pdf/base/HybridPdfHandler.h"    // for HybridPdfHandler
 #include "pdf/base/XojPdfPage.h"          // for XojPdfPageSPtr, XojPdfPage
 #include "util/PathUtil.h"                // for clearExtensions, safeRename...
+#include "util/Util.h"                    // for hasPdfFileExt
 #include "util/XojMsgBox.h"               // for XojMsgBox
 #include "util/i18n.h"                    // for FS, _, _F
 #include "view/DocumentView.h"            // for DocumentView
@@ -102,11 +104,31 @@ void SaveJob::updatePreview(Control* control) {
 auto SaveJob::save() -> bool {
     updatePreview(control);
     Document* doc = this->control->getDocument();
-    SaveHandler h;
 
     doc->lock_shared();
     fs::path target = doc->getFilepath();
 
+    if (Util::hasPdfFileExt(target) && xoj::pdf::HybridPdfHandler::isSupported()) {
+        std::string errMsg;
+        const bool ok = xoj::pdf::HybridPdfHandler::saveHybridPdf(doc, target, this->control, errMsg);
+        doc->unlock_shared();
+
+        if (!ok) {
+            this->lastError = FS(_F("Save file error: {1}") % errMsg);
+            if (!control->getWindow()) {
+                g_error("%s", this->lastError.c_str());
+            }
+            return false;
+        }
+
+        doc->lock();
+        doc->setFilepath(target);
+        doc->setCreateBackupOnSave(false);
+        doc->unlock();
+        return true;
+    }
+
+    SaveHandler h;
     h.prepareSave(doc, target);
     doc->unlock_shared();
 

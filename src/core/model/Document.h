@@ -48,6 +48,10 @@ public:
                  std::unique_ptr<std::string> data = {});
     void resetPdf();
 
+    void setCleanPdfBytes(std::shared_ptr<const std::string> bytes);
+    std::shared_ptr<const std::string> getCleanPdfBytes() const;
+    const std::string& getPdfPassword() const;
+
     size_t getPageCount() const;
     size_t getPdfPageCount() const;
     XojPdfPageSPtr getPdfPage(size_t page) const;
@@ -119,6 +123,7 @@ private:
     DocumentHandler* handler = nullptr;
 
     XojPdfDocument pdfDocument;
+    std::shared_ptr<const std::string> cleanPdfBytes;
 
     fs::path filepath;
     fs::path pdfFilepath;

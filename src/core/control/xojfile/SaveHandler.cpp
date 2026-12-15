@@ -49,6 +49,7 @@ using TagType = xoj::xml_tags::Type;
 SaveHandler::SaveHandler() {
     this->firstPdfPageVisited = false;
     this->attachBgId = 1;
+    this->nextCleanPdfPageNo = 0;
 }
 
 void SaveHandler::prepareSave(const Document* doc, const fs::path& target) {
@@ -59,6 +60,7 @@ void SaveHandler::prepareSave(const Document* doc, const fs::path& target) {
 
     this->firstPdfPageVisited = false;
     this->attachBgId = 1;
+    this->nextCleanPdfPageNo = 0;
 
     root.reset(new XmlNode(TAG_NAMES[TagType::XOURNAL]));
 
@@ -320,7 +322,10 @@ void SaveHandler::visitPage(XmlNode* root, ConstPageRef p, const Document* doc, 
         if (!firstPdfPageVisited) {
             firstPdfPageVisited = true;
 
-            if (doc->isAttachPdf()) {
+            if (this->remapPdfPageNumbers) {
+                background->setAttrib(xoj::xml_attrs::DOMAIN_STR, Domain::NAMES[Domain::ABSOLUTE]);
+                background->setAttrib(xoj::xml_attrs::FILENAME_STR, target.filename().u8string());
+            } else if (doc->isAttachPdf()) {
                 background->setAttrib(xoj::xml_attrs::DOMAIN_STR, Domain::NAMES[Domain::ATTACH]);
                 auto filepath = doc->getFilepath();
                 Util::clearExtensions(filepath);
@@ -349,7 +354,8 @@ void SaveHandler::visitPage(XmlNode* root, ConstPageRef p, const Document* doc, 
                 background->setAttrib(xoj::xml_attrs::FILENAME_STR, normalizedPath.c_str());
             }
         }
-        background->setAttrib(xoj::xml_attrs::PAGE_NUMBER_STR, p->getPdfPageNr() + 1);
+        const size_t pageNo = this->remapPdfPageNumbers ? ++this->nextCleanPdfPageNo : (p->getPdfPageNr() + 1);
+        background->setAttrib(xoj::xml_attrs::PAGE_NUMBER_STR, pageNo);
     } else if (p->getBackgroundType().isImagePage()) {
         background->setAttrib(xoj::xml_attrs::TYPE_STR, BackgroundType::NAMES[BackgroundType::PIXMAP]);
 
@@ -460,5 +466,7 @@ void SaveHandler::updateDocumentInfo(Document* doc) {
     backgroundImages.clear();
 }
 
+
+void SaveHandler::setRemapPdfPageNumbers(bool remap) { this->remapPdfPageNumbers = remap; }
 
 auto SaveHandler::getErrorMessage() -> const std::string& { return this->errorMessage; }

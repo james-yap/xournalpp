@@ -17,6 +17,7 @@
 
 #include "model/Document.h"   // for Document
 #include "util/Assert.h"      // for xoj_assert
+#include "util/PathUtil.h"    // for safeRenameFile
 #include "util/Util.h"        // for npos
 #include "util/i18n.h"        // for _
 #include "util/safe_casts.h"  // for strict_cast
@@ -29,6 +30,8 @@ QPdfExport::QPdfExport(const Document* doc, ProgressListener* progressListener):
 
 QPdfExport::~QPdfExport() = default;
 
+void QPdfExport::setEmbeddedXoppXml(std::string xml) { this->embeddedXoppXml = std::move(xml); }
+
 static void reorderBackgrounds(QPDF& background, const std::vector<HybridPdfExport::OutputPageInfo>& outputPageInfos) {
     auto pageHelper = QPDFPageDocumentHelper(background);
     // We may need to shuffle the pages around: Remember the original pages addresses.
@@ -38,7 +41,6 @@ static void reorderBackgrounds(QPDF& background, const std::vector<HybridPdfExpo
     auto occurrences = HybridPdfExport::countOccurrences(count, outputPageInfos);
 
     size_t nbValidPages = 0;
-    std::optional<QPDFPageObjectHelper> lastPageSet;
     for (size_t i = 0; i < outputPageInfos.size(); i++) {
         auto n = outputPageInfos[i].pdfBackgroundPageNumber;
         if (n != npos) {
@@ -82,28 +84,56 @@ static void reorderBackgrounds(QPDF& background, const std::vector<HybridPdfExpo
                              [](auto&& a) { return a.pdfBackgroundPageNumber != npos; }));
 }
 
+static QPDFObjectHandle makeStream(QPDF& pdf, const std::string& data) {
+#if QPDF_MAJOR_VERSION > 11 || (QPDF_MAJOR_VERSION == 11 && QPDF_MINOR_VERSION >= 2)
+    return pdf.newStream(data);
+#else
+    return QPDFObjectHandle::newStream(&pdf, data);
+#endif
+}
+
 bool QPdfExport::overlayAndSave(const fs::path& saveDestination, std::stringstream& overlaystream,
                                 const std::vector<OutputPageInfo>& outputPageInfos) {
+    const bool embedXopp = embeddedXoppXml.has_value();
+    fs::path tmpDestination;
+
     try {
-        auto overlaydata = overlaystream.str();  // Should probably be kept alive until we are done (not sure)
+        const bool hasAnyOverlay = std::any_of(outputPageInfos.begin(), outputPageInfos.end(),
+                                               [](const auto& info) { return info.hasOverlay; });
+        const bool hasAnyPdfBackground = std::any_of(outputPageInfos.begin(), outputPageInfos.end(),
+                                                     [](const auto& info) { return info.pdfBackgroundPageNumber != npos; });
+
+        std::string overlaydata;
         QPDF overlay;
-        overlay.processMemoryFile("overlay", overlaydata.data(), overlaydata.length());
-
-        QPDF background;
-        background.processFile(char_cast(doc->getPdfFilepath().u8string().c_str()));  // TODO: UTF8 is ok?
-
-        reorderBackgrounds(background, outputPageInfos);
-
-        // Prepare xobjects representing the pages in the overlay document
+        std::vector<QPDFPageObjectHelper> overlayPages;
         std::vector<QPDFObjectHandle> overlaysAsXObjects;
-        auto overlayPages = QPDFPageDocumentHelper(overlay).getAllPages();
-        overlaysAsXObjects.reserve(overlayPages.size());
-        for (auto&& p: overlayPages) {
-            auto&& xobj = overlaysAsXObjects.emplace_back(p.getFormXObjectForPage());
-            xobj.getDict().getKey("/Group").removeKey("/I");
+
+        if (hasAnyOverlay) {
+            overlaydata = overlaystream.str();
+            overlay.processMemoryFile("overlay", overlaydata.data(), overlaydata.length());
+            overlayPages = QPDFPageDocumentHelper(overlay).getAllPages();
+            overlaysAsXObjects.reserve(overlayPages.size());
+            for (auto&& p: overlayPages) {
+                auto&& xobj = overlaysAsXObjects.emplace_back(p.getFormXObjectForPage());
+                xobj.getDict().getKey("/Group").removeKey("/I");
+            }
         }
 
-        auto outputPages = QPDFPageDocumentHelper(background).getAllPages();
+        // Keep cleanBytes alive for the lifetime of `background` when loading from memory
+        auto cleanBytes = doc->getCleanPdfBytes();
+        QPDF background;
+        if (hasAnyPdfBackground) {
+            const char* pwd = doc->getPdfPassword().empty() ? nullptr : doc->getPdfPassword().c_str();
+            if (cleanBytes && !cleanBytes->empty()) {
+                background.processMemoryFile("background", cleanBytes->data(), cleanBytes->length(), pwd);
+            } else {
+                background.processFile(char_cast(doc->getPdfFilepath().u8string().c_str()), pwd);
+            }
+            reorderBackgrounds(background, outputPageInfos);
+        } else {
+            background.emptyPDF();
+        }
+
         for (size_t n = 0, overlayPagesConsumed = 0; n < outputPageInfos.size(); n++) {
             auto [hasOverlay, bgIndex] = outputPageInfos[n];
             if (hasOverlay) {
@@ -117,6 +147,9 @@ bool QPdfExport::overlayAndSave(const fs::path& saveDestination, std::stringstre
                     std::string name = resources.getUniqueResourceName("/Fx", min_suffix);
 
                     auto localXObj = background.copyForeignObject(overlaysAsXObjects[overlayPagesConsumed]);
+                    if (embedXopp) {
+                        localXObj.getDict().replaceKey("/XojOverlayXObj", QPDFObjectHandle::newBool(true));
+                    }
 
                     // Generate content to place the form XObject centered within destination page's trim box.
                     QPDFMatrix m;
@@ -124,16 +157,18 @@ bool QPdfExport::overlayAndSave(const fs::path& saveDestination, std::stringstre
                             page.placeFormXObject(localXObj, name, page.getCropBox().getArrayAsRectangle(), m);
                     if (!content.empty()) {
                         // Append the content to the page's content. Surround the original content with q...Q to
-                        // the new content from the page's original content.
+                        // isolate the new content from the page's original content.
                         resources.mergeResources("<< /XObject << >> >>"_qpdf);
                         resources.getKey("/XObject").replaceKey(name, localXObj);
-#if QPDF_MAJOR_VERSION > 11 || (QPDF_MAJOR_VERSION == 11 && QPDF_MINOR_VERSION >= 2)
-                        page.addPageContents(background.newStream("q\n"), true);
-                        page.addPageContents(background.newStream("\nQ\n" + content), false);
-#else
-                        page.addPageContents(QPDFObjectHandle::newStream(&background, "q\n"), true);
-                        page.addPageContents(QPDFObjectHandle::newStream(&background, "\nQ\n" + content), false);
-#endif
+
+                        auto prefixStream = makeStream(background, "q\n");
+                        auto suffixStream = makeStream(background, "\nQ\n" + content);
+                        if (embedXopp) {
+                            prefixStream.getDict().replaceKey("/XojOverlayPrefix", QPDFObjectHandle::newBool(true));
+                            suffixStream.getDict().replaceKey("/XojOverlaySuffix", QPDFObjectHandle::newBool(true));
+                        }
+                        page.addPageContents(prefixStream, true);
+                        page.addPageContents(suffixStream, false);
                     }
                 } else {
                     // Simply insert the overlay as a page
@@ -143,9 +178,19 @@ bool QPdfExport::overlayAndSave(const fs::path& saveDestination, std::stringstre
                         QPDFPageDocumentHelper(background)
                                 .addPageAt(overlayPages[overlayPagesConsumed], false, background.getAllPages()[n - 1]);
                     }
+                    if (embedXopp) {
+                        QPDFObjectHandle addedPage = background.getAllPages()[n];
+                        addedPage.replaceKey("/XojAddedPage", QPDFObjectHandle::newBool(true));
+                    }
                 }
                 overlayPagesConsumed++;
             }
+        }
+
+        if (embedXopp) {
+            auto xojStream = makeStream(background, *embeddedXoppXml);
+            xojStream.getDict().replaceKey("/XojFormatVersion", QPDFObjectHandle::newInteger(1));
+            background.getRoot().replaceKey("/XojDocument", xojStream);
         }
 
         auto info = [&]() {
@@ -167,9 +212,30 @@ bool QPdfExport::overlayAndSave(const fs::path& saveDestination, std::stringstre
         replaceKey("/Producer", (std::string(PROJECT_STRING) + " + QPDF " + QPDF_VERSION));
         replaceKey("/ModDate", createPDFDateStringForNow());
 
-        QPDFWriter writer(background, char_cast(saveDestination.u8string().data()));  // is UTF8 ok?
-        writer.write();
+        if (embedXopp) {
+            tmpDestination = saveDestination;
+            tmpDestination += u8".xojtmp";
+
+            QPDFWriter writer(background, char_cast(tmpDestination.u8string().data()));
+            writer.write();
+
+            std::error_code ec;
+            fs::rename(tmpDestination, saveDestination, ec);
+            if (ec) {
+                // Fallback for cross-filesystem or Windows overwrite semantics
+                if (!Util::safeRenameFile(tmpDestination, saveDestination)) {
+                    throw std::runtime_error("Failed to atomically replace target PDF: " + ec.message());
+                }
+            }
+        } else {
+            QPDFWriter writer(background, char_cast(saveDestination.u8string().data()));  // is UTF8 ok?
+            writer.write();
+        }
     } catch (const std::exception& e) {
+        if (!tmpDestination.empty()) {
+            std::error_code ec;
+            fs::remove(tmpDestination, ec);
+        }
         this->lastError = _("Error with overlay or final export:");
         this->lastError += std::string("\n") + e.what();
         return false;

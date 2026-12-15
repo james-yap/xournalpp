@@ -31,7 +31,8 @@ public:
      * Shows a save file dialog. The callback is called with std::nullopt if no path were selected
      */
     static void showSaveFileDialog(GtkWindow* parent, Settings* settings, fs::path suggestedPath,
-                                   xoj::util::move_only_function<void(std::optional<fs::path>)> callback);
+                                   xoj::util::move_only_function<void(std::optional<fs::path>)> callback,
+                                   const FileType& primaryType = xoj::FileTypes::XOPP);
     /**
      * Shows an save file dialog for exporting. The callback is called with std::nullopt if no path were selected
      */

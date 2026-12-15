@@ -70,6 +70,15 @@ public:
     std::unique_ptr<Document> loadDocument(fs::path const& filepath);
 
     /**
+     * Load a document from embedded XML extracted from a Hybrid PDF alongside the
+     * stripped clean base PDF bytes.
+     * @return A valid pointer to a `Document`
+     * @exception Throws a `std::runtime_error` if a fatal error is encountered.
+     */
+    std::unique_ptr<Document> loadDocumentFromHybridPdf(std::string_view xmlData, fs::path const& pdfFilepath,
+                                                        std::shared_ptr<const std::string> cleanPdfBytes);
+
+    /**
      * The attached PDF file was not found.
      * Here "attached" refers to either a file in the zip archive, or a file in
      * the same directory as the document prefixed with the filename of the
@@ -198,6 +207,9 @@ private:
     using zip_wrapper = std::unique_ptr<zip_t, zip_deleter>;
     zip_wrapper zipFp;
     bool isGzFile;
+
+    bool hybridPdfMode = false;
+    std::shared_ptr<const std::string> hybridPdfBytes;
 
     std::vector<PageRef> pages;
     std::unordered_map<fs::path, fs::path> audioFiles;

@@ -93,6 +93,7 @@ void Document::clearDocument(bool destroy) {
 
     this->filepath = fs::path{};
     this->pdfFilepath = fs::path{};
+    this->cleanPdfBytes.reset();
 }
 
 /**
@@ -388,7 +389,18 @@ auto Document::readPdf(const fs::path& filename, bool initPages, bool attachToDo
     return true;
 }
 
-void Document::resetPdf() { pdfDocument.reset(); }
+void Document::resetPdf() {
+    pdfDocument.reset();
+    cleanPdfBytes.reset();
+}
+
+void Document::setCleanPdfBytes(std::shared_ptr<const std::string> bytes) {
+    this->cleanPdfBytes = std::move(bytes);
+}
+
+auto Document::getCleanPdfBytes() const -> std::shared_ptr<const std::string> { return this->cleanPdfBytes; }
+
+auto Document::getPdfPassword() const -> const std::string& { return this->password; }
 
 void Document::setPageSize(PageRef p, double width, double height) { p->setSize(width, height); }
 
@@ -457,6 +469,7 @@ auto Document::operator=(const Document& doc) -> Document& {
 
     // Copy PDF Document
     this->pdfDocument = doc.pdfDocument;
+    this->cleanPdfBytes = doc.cleanPdfBytes;
 
     this->password = doc.password;
     this->createBackupOnSave = doc.createBackupOnSave;

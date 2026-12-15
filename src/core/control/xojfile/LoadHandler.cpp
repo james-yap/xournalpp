@@ -42,6 +42,7 @@
 #include "util/GzInputStream.h"         // for GzInputStream
 #include "util/LoopUtil.h"              // for for_first_then_each
 #include "util/Matrix.h"                // for Matrix
+#include "util/MemoryInputStream.h"     // for MemoryInputStream
 #include "util/PathUtil.h"              // for PathStorageMode
 #include "util/StringUtils.h"           // for char_cast
 #include "util/ZipInputStream.h"        // for ZipInputStream
@@ -250,6 +251,21 @@ void LoadHandler::setBgPixmapCloned(size_t pageNr) {
 void LoadHandler::setBgPdf(size_t pageno) { this->page->setBackgroundPdfPageNr(pageno); }
 
 void LoadHandler::loadBgPdf(bool attach, const fs::path& filename) {
+    if (this->hybridPdfMode) {
+        if (this->hybridPdfBytes && !this->hybridPdfBytes->empty()) {
+            this->doc->readPdf(this->xournalFilepath, false, false, std::make_unique<std::string>(*this->hybridPdfBytes));
+            this->doc->setCleanPdfBytes(this->hybridPdfBytes);
+
+            if (!this->doc->getLastErrorMsg().empty()) {
+                logError(FS(_F("Error reading PDF: {1}") % this->doc->getLastErrorMsg()));
+            }
+        } else {
+            this->doc->setPdfAttributes(this->xournalFilepath, false);
+        }
+        this->pdfFilenameParsed = true;
+        return;
+    }
+
     if (this->isGzFile || !attach) {
         // Resolve correct file path
         const fs::path pdfFilepath = getAbsoluteFilepath(filename, attach);
@@ -673,6 +689,39 @@ auto LoadHandler::loadDocument(fs::path const& filepath) -> std::unique_ptr<Docu
     } else {
         this->doc->setFilepath(filepath);
     }
+
+    return std::move(this->doc);
+}
+
+auto LoadHandler::loadDocumentFromHybridPdf(std::string_view xmlData, fs::path const& pdfFilepath,
+                                            std::shared_ptr<const std::string> cleanPdfBytes)
+        -> std::unique_ptr<Document> {
+    this->xournalFilepath = pdfFilepath;
+    this->isGzFile = true;
+    this->hybridPdfMode = true;
+    this->hybridPdfBytes = std::move(cleanPdfBytes);
+
+    parseXml(std::make_unique<xoj::util::MemoryInputStream>(xmlData));
+
+    xoj_assert(this->doc);
+    if (!this->pdfFilenameParsed) {
+        this->doc->setPdfAttributes(pdfFilepath, false);
+        if (this->hybridPdfBytes && !this->hybridPdfBytes->empty()) {
+            this->doc->setCleanPdfBytes(this->hybridPdfBytes);
+        }
+    }
+
+    // Hybrid PDF saves write atomically via a temporary file + rename
+    this->doc->setCreateBackupOnSave(false);
+
+    if (this->fileVersion == 1 || (this->errorMessages && !this->errorMessages->empty())) {
+        this->doc->setFilepath("");
+    } else {
+        this->doc->setFilepath(pdfFilepath);
+    }
+
+    this->hybridPdfBytes.reset();
+    this->hybridPdfMode = false;
 
     return std::move(this->doc);
 }

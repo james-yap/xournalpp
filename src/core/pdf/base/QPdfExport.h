@@ -15,7 +15,9 @@
 
 #ifdef ENABLE_QPDF
 
+#include <optional>
 #include <sstream>
+#include <string>
 
 #include "HybridPdfExport.h"  // for HybridPdfExport
 #include "filesystem.h"       // for path
@@ -28,9 +30,19 @@ public:
     QPdfExport(const Document* doc, ProgressListener* progressListener);
     ~QPdfExport() override;
 
+    /**
+     * When set, exports a self-contained Hybrid PDF: tags Xournal++ visual overlays and added
+     * pages so they can be stripped on reopen, embeds the provided `.xopp` XML under `/XojDocument`
+     * in the PDF catalog, and writes atomically via a temporary file.
+     */
+    void setEmbeddedXoppXml(std::string xml);
+
 protected:
     bool overlayAndSave(const fs::path& saveDestination, std::stringstream& overlaystream,
                         const std::vector<OutputPageInfo>& outputPageInfos) override;
+
+private:
+    std::optional<std::string> embeddedXoppXml;
 };
 
 #endif

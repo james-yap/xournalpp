@@ -86,6 +86,8 @@ int main(int argc, char** argv) {
     }
     setenv("DYLD_FALLBACK_LIBRARY_PATH", dyld, 1);
 
+    setenv("GDK_PIXBUF_MODULE_FILE", "${BREW_PREFIX}/lib/gdk-pixbuf-2.0/2.10.0/loaders.cache", 1);
+
     char target[PATH_MAX];
     snprintf(target, sizeof(target), "%s/xournalpp", macos_dir);
     argv[0] = target;

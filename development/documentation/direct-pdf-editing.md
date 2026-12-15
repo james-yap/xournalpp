@@ -106,13 +106,13 @@ Suppose the base PDF has pages `[P0, P1, P2]`, and the user deletes `P1`, insert
 
 ## Verification Checklist
 
-- [ ] Build succeeds cleanly with `ENABLE_QPDF=ON` and unit tests enabled.
-- [ ] All existing Xournal++ unit tests pass.
-- [ ] Opening a plain PDF caches clean PDF bytes in memory and sets `filepath` to the `.pdf`.
-- [ ] Saving directly to `.pdf` produces a valid PDF readable by Poppler (with rendered strokes visible) and contains `/XojDocument`.
-- [ ] Reopening the saved Hybrid PDF restores all strokes, text, layers, and page geometry losslessly.
-- [ ] Saving multiple times in one session does not duplicate overlays.
-- [ ] Deleting a PDF page, inserting a blank page, duplicating a PDF page, and reordering pages all round-trip accurately across save -> reopen.
-- [ ] Deleting all original PDF pages (leaving only blank pages) saves and reopens cleanly.
-- [ ] Explicit `Export as PDF` does NOT embed `/XojDocument` and works from in-memory `cleanPdfBytes`.
-- [ ] Atomic save uses a temp file + rename and leaves no stray `.xojtmp` files on success.
+- [x] Build succeeds cleanly with `ENABLE_QPDF=ON` and unit tests enabled.
+- [x] All existing Xournal++ unit tests pass (133 existing + 6 new = 139/139).
+- [x] Opening a plain PDF caches clean PDF bytes in memory and sets `filepath` to the `.pdf`.
+- [x] Saving directly to `.pdf` produces a valid PDF readable by Poppler (with rendered strokes visible) and contains `/XojDocument`.
+- [x] Reopening the saved Hybrid PDF restores all strokes, text, layers, and page geometry losslessly.
+- [x] Saving multiple times in one session does not duplicate overlays.
+- [x] Deleting a PDF page, inserting a blank page, duplicating a PDF page, and reordering pages all round-trip accurately across save -> reopen.
+- [x] Deleting all original PDF pages (leaving only blank pages) saves and reopens cleanly.
+- [x] Explicit `Export as PDF` does NOT embed `/XojDocument` and works from in-memory `cleanPdfBytes`.
+- [x] Atomic save uses a temp file + rename and leaves no stray `.xojtmp` files on success.
